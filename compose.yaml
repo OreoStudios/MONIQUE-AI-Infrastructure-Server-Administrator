@@ -34,8 +34,10 @@ services:
       MONIQUE_CODEX_MODEL: ${MONIQUE_CODEX_MODEL:-gpt-6.3-astra}
       MONIQUE_CODEX_REASONING_EFFORT: ${MONIQUE_CODEX_REASONING_EFFORT:-max}
       MONIQUE_CODEX_MAX_OUTPUT_TOKENS: ${MONIQUE_CODEX_MAX_OUTPUT_TOKENS:-16000}
-      MONIQUE_VOICE_MODEL: ${MONIQUE_VOICE_MODEL:-gpt-realtime-2.1-mini}
-      MONIQUE_VOICE_NAME: ${MONIQUE_VOICE_NAME:-marin}
+      MONIQUE_STT_BASE_URL: ${MONIQUE_STT_BASE_URL:-http://stt:8000}
+      MONIQUE_STT_MODEL: ${MONIQUE_STT_MODEL:-Systran/faster-whisper-base}
+      MONIQUE_TTS_BASE_URL: ${MONIQUE_TTS_BASE_URL:-http://kokoro-tts:8880}
+      MONIQUE_TTS_VOICE: ${MONIQUE_TTS_VOICE:-af_heart}
     networks:
       - private
   frontend:
@@ -44,6 +46,22 @@ services:
       - backend
     ports:
       - "127.0.0.1:8088:80"
+    networks:
+      - private
+  # Self-hosted text-to-speech. CPU image for portability; swap for the -gpu tag
+  # if the host has a GPU and lower latency matters.
+  kokoro-tts:
+    image: ghcr.io/remsky/kokoro-fastapi-cpu:latest
+    restart: unless-stopped
+    networks:
+      - private
+  # Self-hosted speech-to-text (OpenAI-compatible /v1/audio/transcriptions). CPU
+  # image for portability; swap for the -gpu tag if the host has a GPU.
+  stt:
+    image: fedirz/faster-whisper-server:latest-cpu
+    restart: unless-stopped
+    environment:
+      WHISPER__MODEL: ${MONIQUE_STT_MODEL:-Systran/faster-whisper-base}
     networks:
       - private
 networks:
