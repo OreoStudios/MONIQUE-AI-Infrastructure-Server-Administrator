@@ -22,8 +22,8 @@ class AiControllerOpenAiTest {
     }
 
     private static AiController controller(RestClient.Builder builder, String key) {
-        return new AiController(mock(PodService.class), builder, "",
-                key, "claude-sonnet-4-5", "gpt-6.2-astra", "max", 16000,
+        return new AiController(mock(PodService.class), builder,
+                key, "gpt-6.3-astra", "max", 16000,
                 mock(fr.oreostudios.monique.execution.CommandService.class), preferences());
     }
 
@@ -31,7 +31,7 @@ class AiControllerOpenAiTest {
     void missingOpenAiKeyReturnsSafeConfigurationError() {
         var api = controller(RestClient.builder(), "");
         var error = assertThrows(AiController.ProviderFailure.class,
-                () -> api.chat(new AiController.ChatRequest("Can you plan a backup?", "CODEX", List.of())));
+                () -> api.chat(new AiController.ChatRequest("Can you plan a backup?", List.of())));
         assertEquals("OPENAI_KEY_MISSING", error.code);
         assertEquals(HttpStatus.SERVICE_UNAVAILABLE, error.status);
         assertFalse(error.getMessage().contains("sk-"));
@@ -43,7 +43,7 @@ class AiControllerOpenAiTest {
         var mockServer = MockRestServiceServer.bindTo(builder).build();
         mockServer.expect(requestTo("https://api.openai.com/v1/responses"))
                 .andExpect(method(org.springframework.http.HttpMethod.POST))
-                .andExpect(jsonPath("$.model").value("gpt-6.2-astra"))
+                .andExpect(jsonPath("$.model").value("gpt-6.3-astra"))
                 .andExpect(jsonPath("$.reasoning.effort").value("max"))
                 .andExpect(jsonPath("$.max_output_tokens").value(16000))
                 .andExpect(jsonPath("$.store").value(false))
@@ -55,8 +55,8 @@ class AiControllerOpenAiTest {
                     ]}
                     """, MediaType.APPLICATION_JSON));
         var response = controller(builder, "test-provider-key")
-                .chat(new AiController.ChatRequest("Plan a safe upgrade", "CODEX", List.of()));
-        assertEquals("gpt-6.2-astra", response.model());
+                .chat(new AiController.ChatRequest("Plan a safe upgrade", List.of()));
+        assertEquals("gpt-6.3-astra", response.model());
         assertFalse(response.executed());
         assertTrue(response.answer().contains("Check backups"));
         mockServer.verify();
@@ -72,7 +72,7 @@ class AiControllerOpenAiTest {
                         .body("{\"error\":{\"message\":\"do not expose this raw provider body\"}}"));
         var error = assertThrows(AiController.ProviderFailure.class,
                 () -> controller(builder, "bad-provider-key")
-                        .chat(new AiController.ChatRequest("Hello", "CODEX", List.of())));
+                        .chat(new AiController.ChatRequest("Hello", List.of())));
         assertEquals("OPENAI_KEY_REJECTED", error.code);
         assertEquals(HttpStatus.BAD_GATEWAY, error.status);
         assertFalse(error.getMessage().contains("do not expose"));
@@ -89,7 +89,7 @@ class AiControllerOpenAiTest {
                     """, MediaType.APPLICATION_JSON));
         var error = assertThrows(AiController.ProviderFailure.class,
                 () -> controller(builder, "test-provider-key")
-                        .chat(new AiController.ChatRequest("Explain the situation", "CODEX", List.of())));
+                        .chat(new AiController.ChatRequest("Explain the situation", List.of())));
         assertEquals("OPENAI_OUTPUT_LIMIT", error.code);
         mockServer.verify();
     }

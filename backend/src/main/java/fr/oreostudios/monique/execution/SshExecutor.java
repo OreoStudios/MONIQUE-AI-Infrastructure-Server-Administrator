@@ -67,11 +67,14 @@ public class SshExecutor {
         LimitedOutput output = new LimitedOutput();
         boolean dispatched = false;
         final java.util.concurrent.atomic.AtomicReference<String> learned = new java.util.concurrent.atomic.AtomicReference<>();
+        final java.util.concurrent.atomic.AtomicBoolean hostKeyChanged = new java.util.concurrent.atomic.AtomicBoolean(false);
         try {
             jsch.setHostKeyRepository(new HostKeyRepository() {
                 public int check(String host, byte[] key) {
                     if (target.fingerprint() == null) { learned.set(fingerprintOf(key)); return OK; } // trust on first use
-                    return matches(target.fingerprint(), key) ? OK : CHANGED;
+                    if (matches(target.fingerprint(), key)) return OK;
+                    hostKeyChanged.set(true);
+                    return CHANGED;
                 }
                 public void add(HostKey key, UserInfo info) { throw new IllegalStateException("Host trust must be configured explicitly"); }
                 public void remove(String host, String type) { }
@@ -115,7 +118,9 @@ public class SshExecutor {
             // Exception messages may include credentials or server-controlled data.
             return new Result(dispatched ? "UNKNOWN" : "FAILED", -1,
                 dispatched ? "SSH interrupted after dispatch. Remote outcome unknown; inspect before retrying."
-                    : "SSH connection failed. Verify host fingerprint, network access, username and stored credential. Encrypted private keys are not supported.", learned.get());
+                    : hostKeyChanged.get()
+                        ? "SSH refused: this server's host key no longer matches the one pinned earlier. This usually means the server was rebuilt or its key was rotated, but it can also mean the connection is being intercepted. If you rebuilt or rotated this server yourself, use \"trust it again\" in the SSH console to re-pin it; otherwise investigate before retrying."
+                        : "SSH connection failed. Verify network access, username and stored credential. Encrypted private keys are not supported.", learned.get());
         } finally {
             if (channel != null) channel.disconnect();
             if (session != null) session.disconnect();

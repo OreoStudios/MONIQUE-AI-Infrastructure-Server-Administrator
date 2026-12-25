@@ -52,6 +52,17 @@ public class CommandService {
             audit(podId, "SSH_HOST_PINNED", "Host fingerprint saved; pending approvals invalidated");
         });
     }
+    /** Clears a pinned host key so trust-on-first-use re-learns and re-pins it on the next connection. */
+    public void retrust(UUID podId) {
+        tx.executeWithoutResult(s -> {
+            lockPod(podId);
+            if (jdbc.queryForObject("SELECT count(*) FROM command_jobs WHERE pod_id = ? AND status = 'RUNNING'", Integer.class, podId) > 0)
+                throw new IllegalArgumentException("Wait for the active SSH job before changing host trust.");
+            jdbc.update("UPDATE pods SET ssh_fingerprint = NULL WHERE id = ?", podId);
+            jdbc.update("UPDATE command_jobs SET status = 'CANCELED', finished_at = NOW() WHERE pod_id = ? AND status = 'PENDING'", podId);
+            audit(podId, "SSH_HOST_RETRUST_ARMED", "Operator cleared the pinned host key; the next connection will be trusted and re-pinned");
+        });
+    }
     private void lockPod(UUID podId) {
         if (jdbc.queryForList("SELECT id FROM pods WHERE id = ? FOR UPDATE", podId).isEmpty())
             throw new IllegalArgumentException("Pod not found");

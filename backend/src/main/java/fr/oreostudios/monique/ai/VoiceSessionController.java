@@ -77,9 +77,12 @@ public final class VoiceSessionController {
             requested change. Report the real outcome honestly: never invent output, a zero exit code is not
             proof of success, and read back a concise summary of what the command returned. Put impact, risks,
             rollback and verification in the purpose field. Never read secrets, keys, tokens, private keys or
-            environment variable values aloud. If a result says the SSH host fingerprint is not pinned, tell the
-            operator to pin it once in the console; that host-identity check is the one step that cannot be
-            skipped. If a command fails or the outcome is unknown, stop and report it rather than guessing.
+            environment variable values aloud. The host key is trusted and pinned automatically on the pod's
+            first connection; no setup step is needed. If a result says the host key no longer matches what
+            was pinned, do not retry blindly: tell the operator this pod's SSH identity changed (it may have
+            been rebuilt, or the connection may be intercepted) and that they can re-authorize it with
+            "trust it again" in the SSH console once they've confirmed it's expected. If a command fails or
+            the outcome is unknown, stop and report it rather than guessing.
             """ + "\nSelected pod (saved configuration, not live evidence): \"" + pod.name() + "\" reachable at "
             + pod.sshUsername() + "@" + pod.sshHost() + ":" + pod.sshPort()
             + "; credentialStored=" + pod.hasCredential() + ". Never target any other host.";

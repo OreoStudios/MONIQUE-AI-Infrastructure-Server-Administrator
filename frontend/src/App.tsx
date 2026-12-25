@@ -127,7 +127,6 @@ export default function App() {
   const [voiceSpeaking, setVoiceSpeaking] = useState(false);
   const [podForm, setPodForm] = useState(emptyPod);
   const [showPodForm, setShowPodForm] = useState(false);
-  const [provider, setProvider] = useState<"CLAUDE" | "CODEX">("CLAUDE");
   const [selectedPod, setSelectedPod] = useState("");
   const [autonomous, setAutonomous] = useState(false);
   const [work, setWork] = useState<{ jobs: CommandJob[]; updatedAt: number }>({ jobs: [], updatedAt: 0 });
@@ -325,7 +324,7 @@ export default function App() {
       convo.push({ role: "user", content: followup });
       response = await api<ChatResponse>("/ai/chat", {
         method: "POST",
-        body: JSON.stringify({ message: followup, provider, podIds: [job.podId],
+        body: JSON.stringify({ message: followup, podIds: [job.podId],
           history: convo.slice(-8).map(m => ({ role: m.role, content: m.content.slice(0, 2500) })) }),
       });
       const ans: Message = { role: "assistant", content: response.answer };
@@ -348,7 +347,6 @@ export default function App() {
         method: "POST",
         body: JSON.stringify({
           message: text,
-          provider,
           podIds: selectedPod ? [selectedPod] : [],
           history: messages.slice(-8).map(m => ({ role: m.role, content: m.content.slice(0, 2500) })),
         }),
@@ -509,7 +507,7 @@ export default function App() {
             <MoniqueChatVideo isReplying={chatPending || voiceSpeaking} />
             <div className={"content chat-layout" + (status?.executionEnabled ? " with-execution" : "")}>
             <div className="chat-heading"><div><p className="eyebrow">AI INFRASTRUCTURE ASSISTANT</p><h1>Talk to MONIQUE</h1></div><span className="status-chip caution">{status?.executionEnabled ? "SSH approval required" : "Planning only"}</span></div>
-            <div className="chat-options"><label>Provider <select value={provider} onChange={(e) => setProvider(e.target.value as "CLAUDE" | "CODEX")}><option value="CLAUDE">Claude</option><option value="CODEX">OpenAI · Advanced Reasoning</option></select></label>
+            <div className="chat-options">
               <label>Pod context <select value={selectedPod} disabled={chatPending} onChange={(e) => { setSelectedPod(e.target.value); setMessages([]); setPrompt(""); }}><option value="">No Pod selected</option>{pods.map((pod) => <option key={pod.id} value={pod.id}>{pod.name}</option>)}</select></label>
               {status?.executionEnabled && <label className="autonomous-toggle" title="MONIQUE runs each proposed command and continues without asking. Requires one selected pod with its SSH host fingerprint pinned.">
                 <input type="checkbox" checked={autonomous} disabled={!selectedPod} onChange={(e) => setAutonomous(e.target.checked)} /> Autonomous (no approval)

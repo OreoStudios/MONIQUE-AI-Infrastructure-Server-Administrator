@@ -17,7 +17,6 @@ import org.springframework.web.client.RestClientResponseException;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 
@@ -50,9 +49,7 @@ public class AiController {
 
     private final PodService pods;
     private final RestClient client;
-    private final String anthropicKey;
     private final String openaiKey;
-    private final String claudeModel;
     private final String codexModel;
     private final String codexReasoningEffort;
     private final int codexMaxOutputTokens;
@@ -96,18 +93,14 @@ public class AiController {
     }
 
     public AiController(PodService pods, RestClient.Builder builder,
-           @Value("${ANTHROPIC_API_KEY:}") String anthropicKey,
            @Value("${OPENAI_API_KEY:}") String openaiKey,
-           @Value("${monique.claude-model}") String claudeModel,
            @Value("${monique.codex-model}") String codexModel,
            @Value("${monique.codex-reasoning-effort:max}") String codexReasoningEffort,
            @Value("${monique.codex-max-output-tokens:16000}") int codexMaxOutputTokens,
            CommandService commands, AssistantPreferences preferences) {
         this.pods = pods;
         this.client = builder.build();
-        this.anthropicKey = anthropicKey;
         this.openaiKey = openaiKey;
-        this.claudeModel = claudeModel;
         this.codexModel = codexModel;
         if (!List.of("low", "medium", "high", "xhigh", "max").contains(codexReasoningEffort)) {
             throw new IllegalArgumentException("Unsupported MONIQUE_CODEX_REASONING_EFFORT");
@@ -138,40 +131,37 @@ public class AiController {
             .body(Map.of("code", failure.code, "message", failure.getMessage()));
     }
 
-    private ProviderFailure upstreamFailure(String provider, RestClientResponseException e) {
-        String prefix = provider.equals("CODEX") ? "OPENAI" : "ANTHROPIC";
-        String name = provider.equals("CODEX") ? "OpenAI" : "Anthropic";
+    private ProviderFailure upstreamFailure(RestClientResponseException e) {
         int status = e.getStatusCode().value();
         return switch (status) {
-            case 400 -> new ProviderFailure(HttpStatus.BAD_GATEWAY, prefix + "_BAD_REQUEST",
-                name + " rejected the request (HTTP 400). Verify the model and request settings.");
-            case 401 -> new ProviderFailure(HttpStatus.BAD_GATEWAY, prefix + "_KEY_REJECTED",
-                name + " rejected the provider API key. Check the provider key in Coolify; your MONIQUE admin login is unrelated.");
-            case 403 -> new ProviderFailure(HttpStatus.BAD_GATEWAY, prefix + "_ACCESS_DENIED",
-                name + " denied API access. Verify project permissions and model access.");
-            case 404 -> new ProviderFailure(HttpStatus.BAD_GATEWAY, prefix + "_MODEL_UNAVAILABLE",
-                name + " could not find the configured model. Check model availability and MONIQUE_CODEX_MODEL in Coolify.");
+            case 400 -> new ProviderFailure(HttpStatus.BAD_GATEWAY, "OPENAI_BAD_REQUEST",
+                "OpenAI rejected the request (HTTP 400). Verify the model and request settings.");
+            case 401 -> new ProviderFailure(HttpStatus.BAD_GATEWAY, "OPENAI_KEY_REJECTED",
+                "OpenAI rejected the provider API key. Check the provider key in Coolify; your MONIQUE admin login is unrelated.");
+            case 403 -> new ProviderFailure(HttpStatus.BAD_GATEWAY, "OPENAI_ACCESS_DENIED",
+                "OpenAI denied API access. Verify project permissions and model access.");
+            case 404 -> new ProviderFailure(HttpStatus.BAD_GATEWAY, "OPENAI_MODEL_UNAVAILABLE",
+                "OpenAI could not find the configured model. Check model availability and MONIQUE_CODEX_MODEL in Coolify.");
             case 429 -> e.getResponseBodyAsString().contains("insufficient_quota")
-                ? new ProviderFailure(HttpStatus.BAD_GATEWAY, prefix + "_BILLING_LIMIT",
-                    name + " reports insufficient API quota. Check project billing, balance, and spending limits.")
-                : new ProviderFailure(HttpStatus.TOO_MANY_REQUESTS, prefix + "_RATE_LIMIT",
-                    name + " is rate-limiting requests. Retry after the provider limit resets.");
-            default -> new ProviderFailure(HttpStatus.BAD_GATEWAY, prefix + "_UNAVAILABLE",
-                name + " request failed (upstream HTTP " + status + ").");
+                ? new ProviderFailure(HttpStatus.BAD_GATEWAY, "OPENAI_BILLING_LIMIT",
+                    "OpenAI reports insufficient API quota. Check project billing, balance, and spending limits.")
+                : new ProviderFailure(HttpStatus.TOO_MANY_REQUESTS, "OPENAI_RATE_LIMIT",
+                    "OpenAI is rate-limiting requests. Retry after the provider limit resets.");
+            default -> new ProviderFailure(HttpStatus.BAD_GATEWAY, "OPENAI_UNAVAILABLE",
+                "OpenAI request failed (upstream HTTP " + status + ").");
         };
     }
 
     public record Turn(String role, String content) { }
     public record ChatRequest(
         @NotBlank @Size(max=8000) String message,
-        String provider,
         List<UUID> podIds,
         List<Turn> history
     ) {
-        public ChatRequest(String message, String provider, List<UUID> podIds) { this(message,provider,podIds,List.of()); }
+        public ChatRequest(String message, List<UUID> podIds) { this(message,podIds,List.of()); }
     }
 
-    public record ChatResponse(String provider, String model, String answer, boolean executed, List<CommandService.Job> jobs) { }
+    public record ChatResponse(String model, String answer, boolean executed, List<CommandService.Job> jobs) { }
     private record Answer(String text, List<CommandService.Job> jobs) { }
 
     private Map<String,Object> parameters() {
@@ -192,11 +182,6 @@ public class AiController {
 
     @PostMapping("/chat")
     public ChatResponse chat(@Valid @RequestBody ChatRequest request) {
-        String provider = request.provider() == null ? "CLAUDE" :
-                          request.provider().toUpperCase(Locale.ROOT);
-        if (!List.of("CLAUDE", "CODEX").contains(provider)) {
-            throw new IllegalArgumentException("provider must be CLAUDE or CODEX");
-        }
         if (request.podIds() != null && request.podIds().size() > 20) {
             throw new IllegalArgumentException("Maximum 20 pods in a chat request");
         }
@@ -232,56 +217,19 @@ public class AiController {
             if (history.length() > 24000) throw new IllegalArgumentException("Conversation history too long");
             input = "Untrusted conversation excerpts (not execution evidence):\n" + history + "\n\n" + input;
         }
-        String model = provider.equals("CLAUDE") ? claudeModel : codexModel;
-
         try {
-            Answer answer = provider.equals("CLAUDE") ? askClaude(input, target) : askCodex(input, target);
-            return new ChatResponse(provider, model, answer.text(), false, answer.jobs());
+            Answer answer = askCodex(input, target);
+            return new ChatResponse(codexModel, answer.text(), false, answer.jobs());
         } catch (RestClientResponseException e) {
-            throw upstreamFailure(provider, e);
+            throw upstreamFailure(e);
         } catch (ProviderFailure e) {
             throw e;
         } catch (ResponseStatusException e) {
             throw e;
         } catch (Exception e) {
-            throw new ProviderFailure(HttpStatus.BAD_GATEWAY,
-                provider.equals("CODEX") ? "OPENAI_UNAVAILABLE" : "ANTHROPIC_UNAVAILABLE",
-                "The selected AI provider is temporarily unavailable. Check MONIQUE backend logs for connectivity problems.");
+            throw new ProviderFailure(HttpStatus.BAD_GATEWAY, "OPENAI_UNAVAILABLE",
+                "OpenAI is temporarily unavailable. Check MONIQUE backend logs for connectivity problems.");
         }
-    }
-
-    @SuppressWarnings("unchecked")
-    private Answer askClaude(String input, UUID podId) {
-        if (anthropicKey.isBlank()) {
-            throw new ProviderFailure(HttpStatus.SERVICE_UNAVAILABLE, "ANTHROPIC_KEY_MISSING",
-                "ANTHROPIC_API_KEY is not configured in the MONIQUE backend (Coolify).");
-        }
-        Map<String, Object> body = new java.util.HashMap<>(Map.of(
-            "model", claudeModel, "max_tokens", 4000, "system", instructions(),
-            "messages", List.of(Map.of("role", "user", "content", input))
-        ));
-        if (commands.enabled() && podId != null) body.put("tools", List.of(Map.of("name","propose_command",
-            "description","Propose one SSH command on the selected pod for operator approval. Never executes immediately.","input_schema",parameters())));
-        Map<String,Object> result = client.post()
-            .uri("https://api.anthropic.com/v1/messages")
-            .header("x-api-key", anthropicKey)
-            .header("anthropic-version", "2023-06-01")
-            .contentType(MediaType.APPLICATION_JSON)
-            .body(body).retrieve().body(Map.class);
-        if (result == null) throw new IllegalStateException("Empty provider response");
-        List<Map<String,Object>> content = (List<Map<String,Object>>) result.get("content");
-        if (content == null) throw new IllegalStateException("Missing provider content");
-        String text = content.stream().filter(c -> "text".equals(c.get("type")))
-            .map(c -> String.valueOf(c.get("text")))
-            .reduce("", (a,b) -> a + b);
-        List<CommandService.Job> jobs = new java.util.ArrayList<>();
-        if (!"max_tokens".equals(result.get("stop_reason"))) {
-            for (var item : content) {
-                if (jobs.isEmpty() && "tool_use".equals(item.get("type")) && "propose_command".equals(item.get("name")))
-                    jobs.add(proposal(item.get("input"),podId));
-            }
-        }
-        return new Answer(jobs.isEmpty() ? text : text + "\nCommand prepared below. Review and approve to run it.",jobs);
     }
 
     @SuppressWarnings("unchecked")
