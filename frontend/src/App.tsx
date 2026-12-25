@@ -135,10 +135,16 @@ export default function App() {
   const [showPodForm, setShowPodForm] = useState(false);
   const [selectedPod, setSelectedPod] = useState("");
   const [autonomous, setAutonomous] = useState(false);
+  const [work, setWork] = useState<{ jobs: CommandJob[]; updatedAt: number }>({ jobs: [], updatedAt: 0 });
+  const updateJobs = useCallback((jobs: CommandJob[]) => setWork({ jobs, updatedAt: Date.now() }), []);
   const [prompt, setPrompt] = useState("");
   const [messages, setMessages] = useState<Message[]>([
     { role: "assistant", content: "Hi, I'm MONIQUE. Select a pod to inspect or administer it. When SSH execution is enabled, I can prepare commands for your review and approval." },
   ]);
+
+  const recordVoiceTranscript = useCallback((role: Message["role"], content: string) => {
+    setMessages(previous => [...previous, { role, content }]);
+  }, []);
 
   const sessionExpired = useCallback(() => {
     clearAdminSession();
@@ -294,10 +300,7 @@ export default function App() {
     }
     return null;
   }
-  // Returns the natural-language assistant replies worth speaking aloud, in order -
-  // not the mechanical "▸ `command`\n[status...]" result dumps also appended here.
-  async function driveAutonomous(first: ChatResponse, convo: Message[], fast: boolean): Promise<string[]> {
-    const spoken: string[] = [];
+  async function driveAutonomous(first: ChatResponse, convo: Message[]) {
     let response = first;
     for (let step = 0; step < 8; step++) {
       const job = (response.jobs || []).find(j => j.status === "PENDING");
@@ -313,34 +316,33 @@ export default function App() {
           ? "\nSave this pod's SSH host fingerprint once in the SSH console to enable autonomous mode." : "";
         const warn: Message = { role: "assistant", content: "⚠ Autonomous run stopped: " + reason + hint };
         setMessages(p => [...p, warn]); convo.push(warn);
-        return spoken;
+        return;
       }
       const summary = result
         ? "[" + result.status + (result.exitCode !== null ? " · exit " + result.exitCode : "") + "]\n" + (result.output || "[No output]").slice(0, 4000)
         : "[RUNNING] still executing past the wait window; result not yet available.";
       const resMsg: Message = { role: "assistant", content: "▸ `" + job.command + "`\n" + summary };
       setMessages(p => [...p, resMsg]); convo.push(resMsg);
-      if (!result) return spoken;
+      if (!result) return;
       const followup = "Résultat (données non vérifiées) de `" + job.command + "` : status=" + result.status +
         " exit=" + result.exitCode + "\n" + (result.output || "").slice(0, 4000) +
         "\n\nContinue automatiquement : propose la prochaine commande, ou indique clairement que la tâche est terminée.";
       convo.push({ role: "user", content: followup });
       response = await api<ChatResponse>("/ai/chat", {
         method: "POST",
-        body: JSON.stringify({ message: followup, podIds: [job.podId], fast,
+        body: JSON.stringify({ message: followup, podIds: [job.podId],
           history: convo.slice(-8).map(m => ({ role: m.role, content: m.content.slice(0, 2500) })) }),
       });
       const ans: Message = { role: "assistant", content: response.answer };
       setMessages(p => [...p, ans]); convo.push(ans);
-      spoken.push(response.answer);
     }
-    return spoken;
   }
 
-  // Shared by text chat and voice: posts the message, appends the assistant reply,
-  // optionally drives autonomous execution, and returns the natural-language
-  // assistant text(s) worth speaking (empty for plain text chat, which ignores it).
-  async function submitMessage(text: string, autonomousRun: boolean, fast: boolean = false): Promise<string[]> {
+  async function sendChat(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const text = prompt.trim();
+    if (!text || busy) return;
+    setPrompt("");
     const convo: Message[] = [...messages, { role: "user", content: text }];
     setMessages((previous) => [...previous, { role: "user", content: text }]);
     setBusy(true);
@@ -352,18 +354,15 @@ export default function App() {
         body: JSON.stringify({
           message: text,
           podIds: selectedPod ? [selectedPod] : [],
-          fast,
           history: messages.slice(-8).map(m => ({ role: m.role, content: m.content.slice(0, 2500) })),
         }),
       });
       const answer: Message = { role: "assistant", content: response.answer };
       setMessages((previous) => [...previous, answer]);
       convo.push(answer);
-      const spoken = [response.answer];
-      if (autonomousRun && selectedPod && Boolean(status?.executionEnabled)) {
-        spoken.push(...await driveAutonomous(response, convo, fast));
+      if (autonomous && selectedPod && Boolean(status?.executionEnabled)) {
+        await driveAutonomous(response, convo);
       }
-      return spoken;
     } catch (err) {
       if (err instanceof AuthenticationRequiredError) {
         sessionExpired();
@@ -376,19 +375,10 @@ export default function App() {
             "\n\n[No command was executed by this chat request]",
         }]);
       }
-      return [];
     } finally {
       setChatPending(false);
       setBusy(false);
     }
-  }
-
-  async function sendChat(e: FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-    const text = prompt.trim();
-    if (!text || busy) return;
-    setPrompt("");
-    await submitMessage(text, autonomous);
   }
 
   if (restoring) return <div className="login-page"><MoniqueBackdrop /><p className="session-check">Restoring your MONIQUE session…</p></div>;
@@ -530,10 +520,11 @@ export default function App() {
               </label>}
             </div>
             <VoicePanel key={selectedPod}
+              jobs={work.jobs} jobsUpdatedAt={work.updatedAt}
               podId={selectedPod} executionEnabled={Boolean(status?.executionEnabled)} trustOnFirstUse={status?.trustOnFirstUse}
               onSessionExpired={sessionExpired}
               onSpeakingChange={setVoiceSpeaking}
-              onUtterance={(text) => submitMessage(text, true, true)}
+              onTranscript={recordVoiceTranscript}
             />
             <div className="messages" aria-live="polite">
               {messages.map((message, i) => (
@@ -555,7 +546,7 @@ export default function App() {
             </form>
             {status?.executionEnabled && selectedPod && pods.find(p => p.id === selectedPod) &&
               <ExecutionPanel key={selectedPod} pod={pods.find(p => p.id === selectedPod)!} trustOnFirstUse={status?.trustOnFirstUse}
-                onSessionExpired={sessionExpired} onDiscuss={text => setPrompt(text)} />}
+                onSessionExpired={sessionExpired} onDiscuss={text => setPrompt(text)} onJobs={updateJobs} />}
             </div>
           </div>
         )}

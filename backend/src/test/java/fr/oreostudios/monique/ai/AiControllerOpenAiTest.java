@@ -23,7 +23,7 @@ class AiControllerOpenAiTest {
 
     private static AiController controller(RestClient.Builder builder, String key) {
         return new AiController(mock(PodService.class), builder,
-                key, "gpt-6.3-astra", "max", "low", 16000,
+                key, "gpt-6.3-astra", "max", 16000,
                 mock(fr.oreostudios.monique.execution.CommandService.class), preferences());
     }
 
@@ -59,25 +59,6 @@ class AiControllerOpenAiTest {
         assertEquals("gpt-6.3-astra", response.model());
         assertFalse(response.executed());
         assertTrue(response.answer().contains("Check backups"));
-        mockServer.verify();
-    }
-
-    @Test
-    void voiceTurnsUseLowLatencyReasoningEffort() {
-        var builder = RestClient.builder();
-        var mockServer = MockRestServiceServer.bindTo(builder).build();
-        mockServer.expect(requestTo("https://api.openai.com/v1/responses"))
-                .andExpect(jsonPath("$.reasoning.effort").value("low"))
-                .andRespond(withSuccess("""
-                    {"status":"completed","output":[
-                      {"type":"message","content":[
-                        {"type":"output_text","text":"Sure, restarting it now."}
-                      ]}
-                    ]}
-                    """, MediaType.APPLICATION_JSON));
-        var response = controller(builder, "test-provider-key")
-                .chat(new AiController.ChatRequest("Restart the backend", List.of(), List.of(), true));
-        assertTrue(response.answer().contains("restarting"));
         mockServer.verify();
     }
 

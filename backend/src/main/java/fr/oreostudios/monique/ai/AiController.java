@@ -52,7 +52,6 @@ public class AiController {
     private final String openaiKey;
     private final String codexModel;
     private final String codexReasoningEffort;
-    private final String codexVoiceReasoningEffort;
     private final int codexMaxOutputTokens;
     private final CommandService commands;
     private final AssistantPreferences preferences;
@@ -97,7 +96,6 @@ public class AiController {
            @Value("${OPENAI_API_KEY:}") String openaiKey,
            @Value("${monique.codex-model}") String codexModel,
            @Value("${monique.codex-reasoning-effort:max}") String codexReasoningEffort,
-           @Value("${monique.codex-voice-reasoning-effort:low}") String codexVoiceReasoningEffort,
            @Value("${monique.codex-max-output-tokens:16000}") int codexMaxOutputTokens,
            CommandService commands, AssistantPreferences preferences) {
         this.pods = pods;
@@ -107,14 +105,10 @@ public class AiController {
         if (!List.of("low", "medium", "high", "xhigh", "max").contains(codexReasoningEffort)) {
             throw new IllegalArgumentException("Unsupported MONIQUE_CODEX_REASONING_EFFORT");
         }
-        if (!List.of("low", "medium", "high", "xhigh", "max").contains(codexVoiceReasoningEffort)) {
-            throw new IllegalArgumentException("Unsupported MONIQUE_CODEX_VOICE_REASONING_EFFORT");
-        }
         if (codexMaxOutputTokens < 2048 || codexMaxOutputTokens > 64000) {
             throw new IllegalArgumentException("MONIQUE_CODEX_MAX_OUTPUT_TOKENS must be 2048..64000");
         }
         this.codexReasoningEffort = codexReasoningEffort;
-        this.codexVoiceReasoningEffort = codexVoiceReasoningEffort;
         this.codexMaxOutputTokens = codexMaxOutputTokens;
         this.commands = commands;
         this.preferences = preferences;
@@ -162,10 +156,9 @@ public class AiController {
     public record ChatRequest(
         @NotBlank @Size(max=8000) String message,
         List<UUID> podIds,
-        List<Turn> history,
-        boolean fast
+        List<Turn> history
     ) {
-        public ChatRequest(String message, List<UUID> podIds) { this(message,podIds,List.of(),false); }
+        public ChatRequest(String message, List<UUID> podIds) { this(message,podIds,List.of()); }
     }
 
     public record ChatResponse(String model, String answer, boolean executed, List<CommandService.Job> jobs) { }
@@ -225,7 +218,7 @@ public class AiController {
             input = "Untrusted conversation excerpts (not execution evidence):\n" + history + "\n\n" + input;
         }
         try {
-            Answer answer = askCodex(input, target, request.fast());
+            Answer answer = askCodex(input, target);
             return new ChatResponse(codexModel, answer.text(), false, answer.jobs());
         } catch (RestClientResponseException e) {
             throw upstreamFailure(e);
@@ -240,19 +233,15 @@ public class AiController {
     }
 
     @SuppressWarnings("unchecked")
-    private Answer askCodex(String input, UUID podId, boolean fast) {
+    private Answer askCodex(String input, UUID podId) {
         if (openaiKey.isBlank()) {
             throw new ProviderFailure(HttpStatus.SERVICE_UNAVAILABLE, "OPENAI_KEY_MISSING",
                 "OPENAI_API_KEY is not configured in the MONIQUE backend (Coolify).");
         }
-        // Voice turns use a low-latency reasoning effort: "max" is tuned for deep
-        // infrastructure planning and can take tens of seconds, which reads as MONIQUE
-        // being unresponsive in a spoken conversation. Text chat keeps the configured
-        // (default max) effort since it isn't time-pressured the same way.
         Map<String,Object> body = new java.util.HashMap<>(Map.of(
             "model", codexModel, "instructions", instructions(),
             "input", input,
-            "reasoning", Map.of("effort", fast ? codexVoiceReasoningEffort : codexReasoningEffort),
+            "reasoning", Map.of("effort", codexReasoningEffort),
             "max_output_tokens", codexMaxOutputTokens,
             "store", false
         ));

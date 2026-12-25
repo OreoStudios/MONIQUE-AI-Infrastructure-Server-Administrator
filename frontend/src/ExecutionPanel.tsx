@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
 import { api, AuthenticationRequiredError, type CommandJob, type Pod } from "./api";
 
-export default function ExecutionPanel({ pod, onSessionExpired, onDiscuss, trustOnFirstUse }: {
-  pod: Pod; onSessionExpired: () => void; onDiscuss: (text: string) => void; trustOnFirstUse?: boolean;
+export default function ExecutionPanel({ pod, onSessionExpired, onDiscuss, onJobs, trustOnFirstUse }: {
+  pod: Pod; onSessionExpired: () => void; onDiscuss: (text: string) => void; onJobs: (jobs: CommandJob[]) => void; trustOnFirstUse?: boolean;
 }) {
   const [jobs, setJobs] = useState<CommandJob[]>([]);
   const [fingerprint, setFingerprint] = useState("");
@@ -27,7 +27,7 @@ export default function ExecutionPanel({ pod, onSessionExpired, onDiscuss, trust
         const [next, trust] = await Promise.all([
           api<CommandJob[]>(root + "/jobs"), api<{ fingerprint: string | null }>(root + "/trust"),
         ]);
-        if (alive) { setJobs(next); setPinned(trust.fingerprint || ""); }
+        if (alive) { setJobs(next); setPinned(trust.fingerprint || ""); onJobs(next); }
       } catch (err) {
         if (alive) {
           if (err instanceof AuthenticationRequiredError) onSessionExpired();
@@ -36,8 +36,8 @@ export default function ExecutionPanel({ pod, onSessionExpired, onDiscuss, trust
       } finally { if (alive) timer = globalThis.setTimeout(() => void poll(), 3000); }
     }
     void poll();
-    return () => { alive = false; globalThis.clearTimeout(timer); };
-  }, [root, onSessionExpired]);
+    return () => { alive = false; globalThis.clearTimeout(timer); onJobs([]); };
+  }, [root, onSessionExpired, onJobs]);
 
   async function action(route: string, body?: unknown, method: string = "POST") {
     setBusy(true); setError("");

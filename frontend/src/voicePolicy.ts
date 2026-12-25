@@ -2,9 +2,8 @@ export function microphoneEnabled(p: { muted: boolean; manual: boolean; pressed:
   return !p.muted && (p.manual ? p.pressed : (!p.talking || p.allowInterruptions));
 }
 
-/** Voice-activity detector thresholds for auto (non-push-to-talk) listening modes. */
-export function vadThresholds(noiseMode: string) {
-  return noiseMode === "noisy"
-    ? { speechRms: 0.06, silenceMs: 900 }
-    : { speechRms: 0.02, silenceMs: 700 };
+export function canStartWorkConversation(p: { enabled: boolean; muted: boolean; talking: boolean; responding: boolean;
+  userSpeaking: boolean; pressed: boolean; now: number; lastActivity: number; jobsUpdatedAt: number }) {
+  return p.enabled && !p.muted && !p.talking && !p.responding && !p.userSpeaking && !p.pressed
+    && p.now - p.lastActivity >= 20000 && p.now - p.jobsUpdatedAt <= 10000;
 }
