@@ -1,26 +1,34 @@
 # MONIQUE frontend video assets
 
-The UI uses two user-supplied clips. All video playback is muted, looped, inline and decorative; no AI response audio or speech synchronization is implied.
+The UI uses MONIQUE's photorealistic visual identity: a profile portrait and two looping
+clips. All video playback is muted, looped and inline; the speaking clip is only ever
+shown while MONIQUE's actual text-to-speech audio is playing, never as a generic
+"loading" indicator, and no lip-sync with the generated speech is implied.
 
-## Existing assets
+## Assets
 
-- `monique-typing.mp4` — original Monique typing clip (portrait). Used as the full-screen **Overview** background and in the **AI Chat** portrait window while idle.
-- `monique-typing-wide.mp4` — optional legacy desktop composite; no longer used in the interface.
-
-## New required asset
-
-- `monique-typing-speaking.mp4` — Monique typing and speaking, played while the AI chat request is pending. Derived from the user's uploaded `LOOKING AND TYPING AND SPEAKING.mp4`, optimized as a **540 × 960 H.264 MP4**, muted, ~10 seconds. Source footage is not altered otherwise.
-
-This new binary must be uploaded into **this exact directory** on the PR branch before merging it. Source code alone does not include the new MP4. If it is missing, the chat panel falls back to the idle video instead of showing a broken element.
+- `monique-profile.png` — MONIQUE's official portrait (thumbs-up pose). Used as the
+  chat-message avatar, the video poster frame, and the login/welcome screen.
+- `monique-idle.mp4` — MONIQUE working silently at her desk. Used as the full-bleed
+  **Overview**/login background and as the base layer of the **AI Chat** portrait panel
+  whenever she isn't speaking (idle, listening, or generating a response).
+- `monique-speaking.mp4` — MONIQUE looking at the camera and speaking. Shown as an
+  overlay, crossfaded in only while real TTS audio is actively playing (`voiceSpeaking`
+  in `App.tsx`, driven by `VoicePanel`'s `onSpeakingChange`), and crossfaded back out the
+  moment that audio stops, is interrupted, or fails to play.
 
 ## Behavior
 
-1. Login and Overview: full-bleed original typing footage behind the interface, dark readable overlay.
+1. Login/Overview: full-bleed idle footage behind the interface, dark readable overlay.
 2. Pods: no background video.
-3. Chat idle: original typing footage in the left-hand portrait panel, continuously looping.
-4. Chat request in progress: show the new speaking+typing video, starting at 0 and looping if needed.
-5. Request resolves or fails: return to idle typing footage.
+3. Chat, not speaking (idle, listening, or a text/voice reply being generated): idle
+   footage in the left-hand portrait panel, continuously looping.
+4. Chat, TTS audio actually playing: speaking footage crossfades in over the idle
+   footage and loops until that audio ends, is interrupted, or errors.
+5. Audio stops for any reason: crossfades back to idle footage.
 
-On mobile, the portrait panel stacks above the chat. Users with `prefers-reduced-motion: reduce` do not see autoplaying footage.
+Both clips are always mounted and preloaded so the crossfade never shows a loading
+state or a black frame; only CSS opacity toggles between them.
 
-Verify GET `/media/monique-typing.mp4` and GET `/media/monique-typing-speaking.mp4` return HTTP 200 on the deployed site after uploading, merging and redeploying via Coolify.
+On mobile, the portrait panel stacks above the chat. Users with `prefers-reduced-motion:
+reduce` do not see autoplaying footage.
