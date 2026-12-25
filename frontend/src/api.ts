@@ -19,7 +19,6 @@ export type Status = {
 };
 
 export type ChatResponse = {
-  provider: string;
   model: string;
   answer: string;
   executed: boolean;
@@ -148,7 +147,7 @@ async function request<T>(route: string, options: RequestInit = {}): Promise<T> 
         if (body && typeof body === "object" && "code" in body && "message" in body) {
           const issue = body as { code?: unknown; message?: unknown };
           if (typeof issue.code === "string"
-              && /^(OPENAI|ANTHROPIC|EXECUTION|PREFERENCES)_[A-Z_]+$/.test(issue.code)
+              && /^(OPENAI|EXECUTION|PREFERENCES)_[A-Z_]+$/.test(issue.code)
               && typeof issue.message === "string"
               && issue.message.length <= 500) {
             providerMessage = issue.message;

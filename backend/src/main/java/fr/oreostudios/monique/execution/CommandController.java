@@ -13,6 +13,9 @@ public class CommandController {
     @PostMapping("/pods/{podId}/trust") public CommandService.Trust pin(@PathVariable UUID podId, @RequestBody CommandService.Trust trust) {
         commands.pin(podId,trust.fingerprint()); return commands.trust(podId);
     }
+    @DeleteMapping("/pods/{podId}/trust") public CommandService.Trust retrust(@PathVariable UUID podId) {
+        commands.retrust(podId); return commands.trust(podId);
+    }
     @GetMapping("/pods/{podId}/jobs") public List<CommandService.Job> list(@PathVariable UUID podId) { return commands.list(podId); }
     @PostMapping("/jobs") public CommandService.Job propose(@RequestBody Proposal p) { return commands.propose(p.podId(),p.command(),p.purpose(),p.timeoutSeconds()); }
     @PostMapping("/jobs/{id}/approve") public CommandService.Job approve(@PathVariable UUID id) { return commands.approve(id); }

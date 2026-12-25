@@ -39,10 +39,10 @@ export default function ExecutionPanel({ pod, onSessionExpired, onDiscuss, onJob
     return () => { alive = false; globalThis.clearTimeout(timer); onJobs([]); };
   }, [root, onSessionExpired, onJobs]);
 
-  async function action(route: string, body?: unknown) {
+  async function action(route: string, body?: unknown, method: string = "POST") {
     setBusy(true); setError("");
     try {
-      await api(route, { method: "POST", ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+      await api(route, { method, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
       setJobs(await api<CommandJob[]>(root + "/jobs"));
       setReview(null); setConfirmed(false);
     } catch (err) {
@@ -66,6 +66,10 @@ export default function ExecutionPanel({ pod, onSessionExpired, onDiscuss, onJob
         if (window.confirm("Trust this SSH host fingerprint for " + pod.name + "? Verify it in your VPS provider console first."))
           void action(root + "/trust", { fingerprint });
       }}>Save verified fingerprint</button>
+      {pinned && trustOnFirstUse && <button className="secondary" disabled={busy} onClick={() => {
+        if (window.confirm("Clear the saved host key for " + pod.name + " and trust whatever key the server presents on the next connection? Only do this if you rebuilt or rotated this server yourself; otherwise this removes protection against an impersonated server."))
+          void action(root + "/trust", undefined, "DELETE");
+      }}>I rebuilt/rotated this server myself — trust it again</button>}
     </details>
     <details>
       <summary>Prepare a command manually</summary>
