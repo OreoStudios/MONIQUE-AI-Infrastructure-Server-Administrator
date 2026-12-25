@@ -362,7 +362,6 @@ nav { display: grid; gap: 6px; }
 .voice-buttons { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
 .voice-buttons .primary, .voice-buttons .secondary { font-size: .76rem; padding: 9px 12px; }
 .voice-buttons button:focus-visible { outline: 2px solid #bb9aff; outline-offset: 3px; }
-.voice-caption { color: #e0d8ff; font-size: .82rem; margin: 12px 0 0; }
 .voice-error { color: #ffc1c7; font-size: .78rem; margin: 11px 0 0; }
 .voice-privacy { color: #8290ac; font-size: .68rem; line-height: 1.45; margin: 12px 0 0; }
 @media (max-width: 780px) {
