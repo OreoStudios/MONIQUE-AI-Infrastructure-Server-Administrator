@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { api, loginAdmin, restoreAdmin, logoutAdmin, clearAdminSession, AuthenticationRequiredError, type ChatResponse, type Pod, type Status, type CommandJob } from "./api";
 import { moniqueAvatar } from "./moniqueAvatar";
+import { avatarState, AVATAR_CLIPS } from "./avatarState";
 import VoicePanel from "./VoicePanel";
 import ExecutionPanel from "./ExecutionPanel";
 import PreferencesPanel from "./PreferencesPanel";
@@ -19,8 +20,9 @@ const emptyPod = {
 };
 
 /**
- * The main Overview (and login) use the original, full-bleed typing video.
- * Chat has its own compact portrait video with distinct idle/reply states.
+ * The main Overview (and login) show MONIQUE working silently at her desk.
+ * Chat has its own compact portrait video that additionally crossfades to a
+ * speaking clip, but both use the same idle footage as their resting state.
  */
 function MoniqueBackdrop() {
   return (
@@ -35,9 +37,8 @@ function MoniqueBackdrop() {
         disablePictureInPicture
         poster={moniqueAvatar}
       >
-        {/* Full-bleed background: never select the desktop letterboxed composite.
-            Cover/crop is handled by CSS for every viewport size. */}
-        <source src="/media/monique-typing.mp4" type="video/mp4" />
+        {/* Full-bleed background: cover/crop is handled by CSS for every viewport size. */}
+        <source src={AVATAR_CLIPS.idle} type="video/mp4" />
       </video>
       <div className="monique-backdrop-wash" />
     </div>
@@ -45,27 +46,32 @@ function MoniqueBackdrop() {
 }
 
 /**
- * MONIQUE's video portrait, positioned beside chat content.
- * Idle: original typing clip on a native loop.
- * Reply: the user's talking+typing clip, replayed from the beginning per request.
- * Both clips are muted: the video does not claim to lip-sync AI-generated text.
+ * MONIQUE's video portrait, positioned beside chat content. Idle and speaking clips
+ * are both always mounted, looping and preloaded; only CSS opacity crossfades between
+ * them, so switching state never shows a loading spinner or a black frame.
+ *
+ * `speaking` must reflect real TTS audio actually playing (VoicePanel's
+ * onSpeakingChange), never text/response generation - see avatarState.ts. `busy`
+ * only affects the caption text, covering the "MONIQUE is responding" label while a
+ * text or voice reply is being generated, independent of whether she is speaking.
  */
-function MoniqueChatVideo({ isReplying }: { isReplying: boolean }) {
-  const replyRef = useRef<HTMLVideoElement>(null);
-  const [replyAvailable, setReplyAvailable] = useState(true);
-  const showReply = isReplying && replyAvailable;
+function MoniqueChatVideo({ speaking, busy }: { speaking: boolean; busy: boolean }) {
+  const speakingRef = useRef<HTMLVideoElement>(null);
+  const [speakingAvailable, setSpeakingAvailable] = useState(true);
+  const state = avatarState(speaking);
+  const showSpeaking = state === "speaking" && speakingAvailable;
 
   useEffect(() => {
-    const video = replyRef.current;
+    const video = speakingRef.current;
     if (!video) return;
-    if (showReply) {
+    if (showSpeaking) {
       video.currentTime = 0;
-      void video.play().catch(() => setReplyAvailable(false));
+      void video.play().catch(() => setSpeakingAvailable(false));
     } else {
       video.pause();
       video.currentTime = 0;
     }
-  }, [showReply]);
+  }, [showSpeaking]);
 
   return (
     <aside className="chat-video-panel" aria-label="MONIQUE AI animated portrait">
@@ -81,27 +87,27 @@ function MoniqueChatVideo({ isReplying }: { isReplying: boolean }) {
           poster={moniqueAvatar}
           aria-hidden="true"
         >
-          <source src="/media/monique-typing.mp4" type="video/mp4" />
+          <source src={AVATAR_CLIPS.idle} type="video/mp4" />
         </video>
         <video
-          ref={replyRef}
-          className={showReply ? "chat-avatar-video speaking is-visible" : "chat-avatar-video speaking"}
+          ref={speakingRef}
+          className={showSpeaking ? "chat-avatar-video speaking is-visible" : "chat-avatar-video speaking"}
           muted
           loop
           playsInline
           preload="auto"
           disablePictureInPicture
           poster={moniqueAvatar}
-          onError={() => setReplyAvailable(false)}
+          onError={() => setSpeakingAvailable(false)}
           aria-hidden="true"
         >
-          <source src="/media/monique-typing-speaking.mp4" type="video/mp4" />
+          <source src={AVATAR_CLIPS.speaking} type="video/mp4" />
         </video>
         <div className="chat-video-shade" />
         <div className="chat-video-topline"><span className="chat-video-pulse" /> MONIQUE AI</div>
         <div className="chat-video-caption">
-          <strong>{isReplying ? "MONIQUE is responding" : "MONIQUE is ready"}</strong>
-          <span>{isReplying ? "Preparing your answer…" : "Waiting for your message"}</span>
+          <strong>{state === "speaking" ? "MONIQUE is speaking" : busy ? "MONIQUE is responding" : "MONIQUE is ready"}</strong>
+          <span>{state === "speaking" ? "Speaking her reply aloud" : busy ? "Preparing your answer…" : "Waiting for your message"}</span>
         </div>
       </div>
     </aside>
@@ -392,7 +398,7 @@ export default function App() {
         <MoniqueBackdrop />
         <div className="login-glow" />
         <form className="login-card" onSubmit={(event) => void connect(event)}>
-          <div className="logo large">M</div>
+          <img className="monique-portrait" src={moniqueAvatar} alt="Monique, OreoStudios' infrastructure assistant" width={96} height={96} />
           <p className="eyebrow">OREO STUDIOS / INFRASTRUCTURE AI</p>
           <h1>Meet MONIQUE.</h1>
           <p className="muted">Your self-hosted infrastructure assistant. Connect to the local development control plane to manage Pod inventory and plan safe changes.</p>
@@ -513,7 +519,7 @@ export default function App() {
 
         {view === "chat" && (
           <div className="chat-workspace">
-            <MoniqueChatVideo isReplying={chatPending || voiceSpeaking} />
+            <MoniqueChatVideo speaking={voiceSpeaking} busy={chatPending} />
             <div className={"content chat-layout" + (status?.executionEnabled ? " with-execution" : "")}>
             <div className="chat-heading"><div><p className="eyebrow">AI INFRASTRUCTURE ASSISTANT</p><h1>Talk to MONIQUE</h1></div><span className="status-chip caution">{status?.executionEnabled ? "SSH approval required" : "Planning only"}</span></div>
             <div className="chat-options">
