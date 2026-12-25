@@ -31,4 +31,11 @@ public class PodController {
     @DeleteMapping("/{id}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void delete(@PathVariable UUID id) { pods.delete(id); }
+
+    public record AutonomousToggle(boolean autonomousEnabled) { }
+    @PatchMapping("/{id}/autonomous")
+    public PodView setAutonomous(@PathVariable UUID id, @RequestBody AutonomousToggle body) {
+        pods.setAutonomousEnabled(id, body.autonomousEnabled());
+        return pods.find(id);
+    }
 }

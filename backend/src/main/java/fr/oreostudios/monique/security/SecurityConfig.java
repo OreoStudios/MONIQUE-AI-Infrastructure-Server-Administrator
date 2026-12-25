@@ -23,7 +23,7 @@ public class SecurityConfig {
            AdminSessionService sessions) throws Exception {
         var cors = new CorsConfiguration();
         cors.setAllowedOrigins(List.of(webOrigin));
-        cors.setAllowedMethods(List.of("GET", "POST", "DELETE", "OPTIONS"));
+        cors.setAllowedMethods(List.of("GET", "POST", "PATCH", "DELETE", "OPTIONS"));
         cors.setAllowedHeaders(List.of("Authorization", "Content-Type", "X-MONIQUE-CSRF"));
         cors.setAllowCredentials(true);
         cors.setMaxAge(3600L);

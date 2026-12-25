@@ -7,24 +7,30 @@ import java.util.Map;
 @Service
 public class AssistantPreferences {
     public record Preferences(String name, String language, String noiseMode, boolean allowInterruptions,
-                              boolean workConversation, boolean ownerVoiceOnly) { }
+                              boolean workConversation, boolean ownerVoiceOnly,
+                              boolean autonomousBackgroundEnabled, int autonomousIntervalMinutes) { }
     private final JdbcTemplate jdbc;
     public AssistantPreferences(JdbcTemplate jdbc) { this.jdbc = jdbc; }
-    public static Preferences defaults() { return new Preferences("", "auto", "noisy", false, true, false); }
+    public static Preferences defaults() { return new Preferences("", "auto", "noisy", false, true, false, false, 30); }
     public Preferences get() {
         var rows = jdbc.query("SELECT * FROM assistant_preferences WHERE id = 1", (rs,n) -> new Preferences(
             rs.getString("display_name"),rs.getString("language"),rs.getString("noise_mode"),
-            rs.getBoolean("allow_interruptions"),rs.getBoolean("work_conversation"),false));
+            rs.getBoolean("allow_interruptions"),rs.getBoolean("work_conversation"),false,
+            rs.getBoolean("autonomous_background_enabled"),rs.getInt("autonomous_interval_minutes")));
         return rows.isEmpty() ? defaults() : rows.getFirst();
     }
     public Preferences save(Preferences p) {
         validate(p);
         jdbc.update("""
-            INSERT INTO assistant_preferences(id,display_name,language,noise_mode,allow_interruptions,work_conversation)
-            VALUES (1,?,?,?,?,?) ON CONFLICT (id) DO UPDATE SET display_name=EXCLUDED.display_name,
+            INSERT INTO assistant_preferences(id,display_name,language,noise_mode,allow_interruptions,work_conversation,
+                autonomous_background_enabled,autonomous_interval_minutes)
+            VALUES (1,?,?,?,?,?,?,?) ON CONFLICT (id) DO UPDATE SET display_name=EXCLUDED.display_name,
             language=EXCLUDED.language,noise_mode=EXCLUDED.noise_mode,
-            allow_interruptions=EXCLUDED.allow_interruptions,work_conversation=EXCLUDED.work_conversation
-            """,p.name().strip(),p.language(),p.noiseMode(),p.allowInterruptions(),p.workConversation());
+            allow_interruptions=EXCLUDED.allow_interruptions,work_conversation=EXCLUDED.work_conversation,
+            autonomous_background_enabled=EXCLUDED.autonomous_background_enabled,
+            autonomous_interval_minutes=EXCLUDED.autonomous_interval_minutes
+            """,p.name().strip(),p.language(),p.noiseMode(),p.allowInterruptions(),p.workConversation(),
+            p.autonomousBackgroundEnabled(),p.autonomousIntervalMinutes());
         return get();
     }
     static void validate(Preferences p) {
@@ -33,6 +39,8 @@ public class AssistantPreferences {
         if (p.language() == null || p.noiseMode() == null || !languages().containsKey(p.language()) || !java.util.List.of("quiet","noisy","push_to_talk").contains(p.noiseMode()))
             throw new IllegalArgumentException("Invalid language or microphone mode.");
         if (p.ownerVoiceOnly()) throw new IllegalArgumentException("Owner-only voice requires an enrolled speaker-verification service. It is not available in this build.");
+        if (p.autonomousIntervalMinutes() < 5 || p.autonomousIntervalMinutes() > 1440)
+            throw new IllegalArgumentException("Autonomous check-in interval must be between 5 and 1440 minutes.");
     }
     public static Map<String,String> languages() {
         return Map.of("auto","Automatic","en","English","fr","French","es","Spanish","de","German",

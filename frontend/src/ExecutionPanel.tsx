@@ -1,10 +1,12 @@
 import { useEffect, useState } from "react";
-import { api, AuthenticationRequiredError, type CommandJob, type Pod } from "./api";
+import { api, listAutonomousRuns, listMemories, AuthenticationRequiredError, type CommandJob, type Pod, type AutonomousRun, type Memory } from "./api";
 
 export default function ExecutionPanel({ pod, onSessionExpired, onDiscuss, onJobs, trustOnFirstUse }: {
   pod: Pod; onSessionExpired: () => void; onDiscuss: (text: string) => void; onJobs: (jobs: CommandJob[]) => void; trustOnFirstUse?: boolean;
 }) {
   const [jobs, setJobs] = useState<CommandJob[]>([]);
+  const [autonomousRuns, setAutonomousRuns] = useState<AutonomousRun[]>([]);
+  const [memories, setMemories] = useState<Memory[]>([]);
   const [fingerprint, setFingerprint] = useState("");
   const [pinned, setPinned] = useState("");
   const [command, setCommand] = useState("");
@@ -38,6 +40,22 @@ export default function ExecutionPanel({ pod, onSessionExpired, onDiscuss, onJob
     void poll();
     return () => { alive = false; globalThis.clearTimeout(timer); onJobs([]); };
   }, [root, onSessionExpired, onJobs]);
+
+  useEffect(() => {
+    if (!pod.autonomousEnabled) return;
+    let alive = true;
+    let timer: ReturnType<typeof setTimeout>;
+    async function poll() {
+      try {
+        const [runs, mem] = await Promise.all([listAutonomousRuns(pod.id), listMemories(pod.id)]);
+        if (alive) { setAutonomousRuns(runs); setMemories(mem); }
+      } catch {
+        // Non-critical read-only views; a transient failure here shouldn't surface an alert.
+      } finally { if (alive) timer = globalThis.setTimeout(() => void poll(), 15000); }
+    }
+    void poll();
+    return () => { alive = false; globalThis.clearTimeout(timer); };
+  }, [pod.id, pod.autonomousEnabled]);
 
   async function action(route: string, body?: unknown, method: string = "POST") {
     setBusy(true); setError("");
@@ -114,5 +132,23 @@ export default function ExecutionPanel({ pod, onSessionExpired, onDiscuss, onJob
       </article>)}
     </div>
     <p className="muted">Review and redact console output before sending it to your AI provider. Closing SSH or reaching a deadline does not guarantee remote processes stop.</p>
+    {pod.autonomousEnabled && <>
+      <details>
+        <summary>Autonomous check-ins ({autonomousRuns.length})</summary>
+        {!autonomousRuns.length && <p>No unattended check-ins yet.</p>}
+        {autonomousRuns.map(run => <article className="command-job" key={run.id}>
+          <small>{new Date(run.startedAt).toLocaleString()}{run.finishedAt ? "" : " · in progress"}</small>
+          <p>{run.summary || "(no summary)"}</p>
+        </article>)}
+      </details>
+      <details>
+        <summary>What MONIQUE remembers about this pod ({memories.length})</summary>
+        {!memories.length && <p>Nothing recalled yet.</p>}
+        {memories.map(m => <article className="command-job" key={m.id}>
+          <small>[{m.source}] {new Date(m.createdAt).toLocaleString()}</small>
+          <p>{m.content}</p>
+        </article>)}
+      </details>
+    </>}
   </section>;
 }

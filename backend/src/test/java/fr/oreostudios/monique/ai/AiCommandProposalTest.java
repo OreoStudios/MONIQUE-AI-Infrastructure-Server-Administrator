@@ -29,7 +29,7 @@ class AiCommandProposalTest {
         var pods = mock(PodService.class);
         UUID pod = UUID.randomUUID();
         when(commands.enabled()).thenReturn(true);
-        when(pods.find(pod)).thenReturn(new PodView(pod,"HetznerVPS","192.0.2.10",2222,"operator","PASSWORD",true,List.of(),Instant.now()));
+        when(pods.find(pod)).thenReturn(new PodView(pod,"HetznerVPS","192.0.2.10",2222,"operator","PASSWORD",true,List.of(),Instant.now(),false));
         var job = new CommandService.Job(UUID.randomUUID(),pod,"uname -a","Inspect OS","PENDING",30,"",null,Instant.now().toString());
         when(commands.propose(pod,"uname -a","Inspect OS",30)).thenReturn(job);
         var json = tools.jackson.databind.json.JsonMapper.builder().build();
@@ -51,7 +51,9 @@ class AiCommandProposalTest {
                 assertFalse(input.contains("0 configured IPs"));
             })
             .andRespond(withSuccess(response,MediaType.APPLICATION_JSON));
-        var controller = new AiController(pods,builder,"test-key","gpt-6.3-astra","max",16000,commands,preferences());
+        var memory = mock(MemoryService.class);
+        when(memory.recall(any(),anyInt())).thenReturn("");
+        var controller = new AiController(pods,new CodexClient(builder,"test-key"),"gpt-6.3-astra","max",16000,commands,preferences(),memory);
         var answer = controller.chat(new AiController.ChatRequest("Inspect my VPS",List.of(pod)));
         assertFalse(answer.executed()); assertEquals(List.of(job),answer.jobs());
         verify(commands).propose(pod,"uname -a","Inspect OS",30);

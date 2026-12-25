@@ -17,6 +17,9 @@ public class CommandController {
         commands.retrust(podId); return commands.trust(podId);
     }
     @GetMapping("/pods/{podId}/jobs") public List<CommandService.Job> list(@PathVariable UUID podId) { return commands.list(podId); }
+    @GetMapping("/pods/{podId}/autonomous-runs") public List<Map<String,Object>> autonomousRuns(@PathVariable UUID podId) {
+        return commands.autonomousRuns(podId);
+    }
     @PostMapping("/jobs") public CommandService.Job propose(@RequestBody Proposal p) { return commands.propose(p.podId(),p.command(),p.purpose(),p.timeoutSeconds()); }
     @PostMapping("/jobs/{id}/approve") public CommandService.Job approve(@PathVariable UUID id) { return commands.approve(id); }
     @PostMapping("/jobs/{id}/reject") public CommandService.Job reject(@PathVariable UUID id) { return commands.reject(id); }

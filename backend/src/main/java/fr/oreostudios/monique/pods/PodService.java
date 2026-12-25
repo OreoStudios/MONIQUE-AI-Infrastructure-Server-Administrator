@@ -29,21 +29,47 @@ public class PodService {
         this.cipher = cipher;
     }
 
+    private PodView mapPod(java.sql.ResultSet rs) throws java.sql.SQLException {
+        return new PodView(
+            rs.getObject("id", UUID.class),
+            rs.getString("name"),
+            rs.getString("ssh_host"),
+            rs.getInt("ssh_port"),
+            rs.getString("ssh_username"),
+            rs.getString("credential_type"),
+            true,
+            addresses(rs.getObject("id", UUID.class)),
+            rs.getObject("created_at", OffsetDateTime.class).toInstant(),
+            rs.getBoolean("autonomous_enabled")
+        );
+    }
+
     public List<PodView> list() {
         return jdbc.query("""
-            SELECT id, name, ssh_host, ssh_port, ssh_username, credential_type, created_at
+            SELECT id, name, ssh_host, ssh_port, ssh_username, credential_type, created_at, autonomous_enabled
             FROM pods ORDER BY created_at DESC
-            """, (rs, n) -> new PodView(
-                rs.getObject("id", UUID.class),
-                rs.getString("name"),
-                rs.getString("ssh_host"),
-                rs.getInt("ssh_port"),
-                rs.getString("ssh_username"),
-                rs.getString("credential_type"),
-                true,
-                addresses(rs.getObject("id", UUID.class)),
-                rs.getObject("created_at", OffsetDateTime.class).toInstant()
-            ));
+            """, (rs, n) -> mapPod(rs));
+    }
+
+    /** Pods opted into unattended background operation whose interval has elapsed. */
+    public List<PodView> listAutonomousDue(int intervalMinutes) {
+        OffsetDateTime threshold = OffsetDateTime.now().minusMinutes(intervalMinutes);
+        return jdbc.query("""
+            SELECT id, name, ssh_host, ssh_port, ssh_username, credential_type, created_at, autonomous_enabled
+            FROM pods WHERE autonomous_enabled = true AND (autonomous_last_run IS NULL OR autonomous_last_run <= ?)
+            ORDER BY created_at
+            """, (rs, n) -> mapPod(rs), threshold);
+    }
+
+    public void markAutonomousRunStarted(UUID podId) {
+        jdbc.update("UPDATE pods SET autonomous_last_run = NOW() WHERE id = ?", podId);
+    }
+
+    public void setAutonomousEnabled(UUID podId, boolean enabled) {
+        if (jdbc.update("UPDATE pods SET autonomous_enabled = ? WHERE id = ?", enabled, podId) == 0)
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Pod not found");
+        audit(enabled ? "POD_AUTONOMOUS_ENABLED" : "POD_AUTONOMOUS_DISABLED", podId,
+            "Autonomous background check-ins " + (enabled ? "enabled" : "disabled") + " for this pod");
     }
 
     public PodView find(UUID id) {
@@ -73,9 +99,9 @@ public class PodService {
         UUID id = UUID.randomUUID();
         String ciphertext = cipher.encrypt(id, input.credential());
         jdbc.update("""
-            INSERT INTO pods(id, name, ssh_host, ssh_port, ssh_username, credential_type, secret_ciphertext)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
-            """, id, input.name().trim(), host, input.sshPort(), input.sshUsername().trim(), method, ciphertext);
+            INSERT INTO pods(id, name, ssh_host, ssh_port, ssh_username, credential_type, secret_ciphertext, autonomous_enabled)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """, id, input.name().trim(), host, input.sshPort(), input.sshUsername().trim(), method, ciphertext, input.autonomousEnabled());
         for (AddressInput a : ips) {
             jdbc.update("INSERT INTO pod_addresses(pod_id, address, role) VALUES (?, ?, ?)",
                         id, a.address(), AddressValidator.role(a.role()));
