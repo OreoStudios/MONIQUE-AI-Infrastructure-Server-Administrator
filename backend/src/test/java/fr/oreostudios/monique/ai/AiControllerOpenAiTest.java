@@ -10,7 +10,9 @@ import org.springframework.web.client.RestClient;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.*;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.*;
 
@@ -21,10 +23,16 @@ class AiControllerOpenAiTest {
         return p;
     }
 
+    private static MemoryService memory() {
+        var m = mock(MemoryService.class);
+        when(m.recall(any(), anyInt())).thenReturn("");
+        return m;
+    }
+
     private static AiController controller(RestClient.Builder builder, String key) {
-        return new AiController(mock(PodService.class), builder,
-                key, "gpt-6.3-astra", "max", 16000,
-                mock(fr.oreostudios.monique.execution.CommandService.class), preferences());
+        return new AiController(mock(PodService.class), new CodexClient(builder, key),
+                "gpt-6.3-astra", "max", 16000,
+                mock(fr.oreostudios.monique.execution.CommandService.class), preferences(), memory());
     }
 
     @Test

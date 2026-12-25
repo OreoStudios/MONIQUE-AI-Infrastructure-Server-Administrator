@@ -56,3 +56,33 @@ CREATE TABLE IF NOT EXISTS assistant_preferences (
   allow_interruptions BOOLEAN NOT NULL,
   work_conversation BOOLEAN NOT NULL
 );
+
+-- Autonomous background operation: off by default at every level. The global
+-- switch is a kill switch - when false, no scheduled run starts regardless of
+-- any pod's individual toggle.
+ALTER TABLE pods ADD COLUMN IF NOT EXISTS autonomous_enabled BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE pods ADD COLUMN IF NOT EXISTS autonomous_last_run TIMESTAMPTZ;
+ALTER TABLE assistant_preferences ADD COLUMN IF NOT EXISTS autonomous_background_enabled BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE assistant_preferences ADD COLUMN IF NOT EXISTS autonomous_interval_minutes INTEGER NOT NULL DEFAULT 30;
+
+-- Reviewable history of what happened in each unattended check-in, since there
+-- is no pre-approval gate for autonomous-enabled pods.
+CREATE TABLE IF NOT EXISTS autonomous_runs (
+  id UUID PRIMARY KEY,
+  pod_id UUID NOT NULL REFERENCES pods(id) ON DELETE CASCADE,
+  started_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  finished_at TIMESTAMPTZ,
+  summary VARCHAR(4000)
+);
+CREATE INDEX IF NOT EXISTS autonomous_runs_pod_idx ON autonomous_runs(pod_id, started_at DESC);
+
+-- Persistent recall across conversations and autonomous check-ins.
+CREATE TABLE IF NOT EXISTS memories (
+  id UUID PRIMARY KEY,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  pod_id UUID REFERENCES pods(id) ON DELETE SET NULL,
+  source VARCHAR(20) NOT NULL,
+  content VARCHAR(2000) NOT NULL
+);
+CREATE INDEX IF NOT EXISTS memories_pod_idx ON memories(pod_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS memories_created_idx ON memories(created_at DESC);

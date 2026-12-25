@@ -8,6 +8,22 @@ export type Pod = {
   hasCredential: boolean;
   addresses: { address: string; role: string }[];
   createdAt: string;
+  autonomousEnabled: boolean;
+};
+
+export type AutonomousRun = {
+  id: string;
+  startedAt: string;
+  finishedAt: string;
+  summary: string;
+};
+
+export type Memory = {
+  id: string;
+  podId: string | null;
+  source: string;
+  content: string;
+  createdAt: string;
 };
 
 export type Status = {
@@ -33,6 +49,7 @@ export type CommandJob = {
 export type AssistantPreferences = {
   name: string; language: string; noiseMode: "quiet" | "noisy" | "push_to_talk";
   allowInterruptions: boolean; workConversation: boolean; ownerVoiceOnly: boolean;
+  autonomousBackgroundEnabled: boolean; autonomousIntervalMinutes: number;
 };
 
 export type AdminSession = {
@@ -209,4 +226,23 @@ export function clearAdminSession(): void {
 
 export async function api<T>(route: string, options: RequestInit = {}): Promise<T> {
   return request<T>(route, options);
+}
+
+export async function setPodAutonomous(podId: string, autonomousEnabled: boolean): Promise<Pod> {
+  return api<Pod>("/pods/" + encodeURIComponent(podId) + "/autonomous", {
+    method: "PATCH",
+    body: JSON.stringify({ autonomousEnabled }),
+  });
+}
+
+export async function listAutonomousRuns(podId: string): Promise<AutonomousRun[]> {
+  return api<AutonomousRun[]>("/execution/pods/" + encodeURIComponent(podId) + "/autonomous-runs");
+}
+
+// `request()` deliberately rejects any route containing "?" (a strict allowlist
+// against route injection), so this fetches the general recent-memories list and
+// filters client-side rather than passing podId as a query parameter.
+export async function listMemories(podId?: string): Promise<Memory[]> {
+  const all = await api<Memory[]>("/memories");
+  return podId ? all.filter(m => m.podId === podId || m.podId === null) : all;
 }

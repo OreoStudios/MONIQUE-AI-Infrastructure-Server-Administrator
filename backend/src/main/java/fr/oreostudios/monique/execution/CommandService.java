@@ -35,6 +35,17 @@ public class CommandService {
     public record Job(UUID id, UUID podId, String command, String purpose, String status,
                       int timeoutSeconds, String output, Integer exitCode, String createdAt) { }
     public record Trust(String fingerprint) { }
+    public List<Map<String,Object>> autonomousRuns(UUID podId) {
+        return jdbc.query("""
+            SELECT id, started_at, finished_at, summary FROM autonomous_runs
+            WHERE pod_id = ? ORDER BY started_at DESC LIMIT 20
+            """, (rs, n) -> Map.<String,Object>of(
+                "id", rs.getObject("id", UUID.class).toString(),
+                "startedAt", rs.getObject("started_at", OffsetDateTime.class).toString(),
+                "finishedAt", rs.getObject("finished_at", OffsetDateTime.class) == null ? "" : rs.getObject("finished_at", OffsetDateTime.class).toString(),
+                "summary", rs.getString("summary") == null ? "" : rs.getString("summary")
+            ), podId);
+    }
     public Trust trust(UUID podId) {
         var found = jdbc.query("SELECT ssh_fingerprint FROM pods WHERE id = ?", (rs, n) -> new Trust(rs.getString(1)), podId);
         if (found.isEmpty()) throw new IllegalArgumentException("Pod not found");

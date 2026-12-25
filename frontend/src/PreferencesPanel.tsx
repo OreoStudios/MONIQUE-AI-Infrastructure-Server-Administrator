@@ -39,6 +39,10 @@ export default function PreferencesPanel({ onSessionExpired }: { onSessionExpire
       <p>With live voice connected, MONIQUE may ask one short question during a quiet moment. She does not invent installation progress or repeatedly interrupt you.</p>
       <label>Who can speak?<select value="anyone" disabled><option value="anyone">Anyone using the active microphone</option><option value="owner">Only my enrolled voice — not available</option></select></label>
       <p>Names do not verify voices. Owner-only listening needs a separate speaker-verification service and voice enrollment. This build does not identify speakers or reject other people by voice.</p>
+      <label><input type="checkbox" checked={prefs.autonomousBackgroundEnabled} onChange={e => change({ autonomousBackgroundEnabled: e.target.checked })} /> Enable autonomous background operation (global switch)</label>
+      <p>Master switch for unattended check-ins. Turning this off instantly stops MONIQUE from acting on any pod without you present, even pods individually marked autonomous — the safest way to halt everything at once. Each pod also needs its own "Autonomous background check-ins" setting turned on.</p>
+      <label>Check-in interval (minutes)<input type="number" min={5} max={1440} value={prefs.autonomousIntervalMinutes} disabled={!prefs.autonomousBackgroundEnabled} onChange={e => change({ autonomousIntervalMinutes: Number(e.target.value) })} /></label>
+      <p>How often she wakes up to check on autonomous-enabled pods.</p>
       <button className="primary" disabled={busy} type="submit">{busy ? "Saving..." : "Save settings"}</button>
       {saved && <p role="status">Saved. New chat replies use these preferences. Restart live voice to apply them.</p>}
     </form>}

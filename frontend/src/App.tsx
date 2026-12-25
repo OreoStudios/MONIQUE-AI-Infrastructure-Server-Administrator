@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
-import { api, loginAdmin, restoreAdmin, logoutAdmin, clearAdminSession, AuthenticationRequiredError, type ChatResponse, type Pod, type Status, type CommandJob } from "./api";
+import { api, loginAdmin, restoreAdmin, logoutAdmin, clearAdminSession, setPodAutonomous, AuthenticationRequiredError, type ChatResponse, type Pod, type Status, type CommandJob } from "./api";
 import { moniqueAvatar } from "./moniqueAvatar";
 import { avatarState, AVATAR_CLIPS } from "./avatarState";
 import VoicePanel from "./VoicePanel";
@@ -17,6 +17,7 @@ const emptyPod = {
   credentialType: "PASSWORD",
   credential: "",
   addresses: "",
+  autonomousEnabled: false,
 };
 
 /**
@@ -270,6 +271,25 @@ export default function App() {
     }
   }
 
+  async function toggleAutonomous(pod: Pod) {
+    const next = !pod.autonomousEnabled;
+    if (next && !window.confirm(
+        "Let MONIQUE act on \"" + pod.name + "\" on her own, periodically, with no approval - including destructive changes? " +
+        "This also requires the global switch in Settings to be on.")) {
+      return;
+    }
+    setBusy(true);
+    setError("");
+    try {
+      await setPodAutonomous(pod.id, next);
+      await refresh();
+    } catch (err) {
+      showRequestError(err, "Could not update autonomous setting");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function deletePod(pod: Pod) {
     if (!window.confirm("Delete the inventory record for " + pod.name + "? The remote server will NOT be changed.")) {
       return;
@@ -491,6 +511,10 @@ export default function App() {
                   <label className="span-2">IP addresses (optional; one IP=ROLE per line)
                     <textarea rows={3} placeholder="192.0.2.10=PRIMARY" value={podForm.addresses} onChange={(e) => setPodForm({ ...podForm, addresses: e.target.value })} />
                   </label>
+                  <label className="span-2 autonomous-toggle" title="MONIQUE will wake up periodically and inspect/act on this pod on her own, with no approval - including destructive changes. Off by default; also requires the global switch in Settings.">
+                    <input type="checkbox" checked={podForm.autonomousEnabled} onChange={(e) => setPodForm({ ...podForm, autonomousEnabled: e.target.checked })} />
+                    Autonomous background check-ins (she may act on this pod without you present or approving, including destructive changes)
+                  </label>
                 </div>
                 <button className="primary" type="submit" disabled={busy}>{busy ? "Saving…" : "Register Pod"}</button>
               </form>
@@ -501,6 +525,10 @@ export default function App() {
                   <div className="server-icon">▣</div>
                   <div className="pod-meta"><strong>{pod.name}</strong><small>{pod.sshHost}:{pod.sshPort} · {pod.sshUsername} · {pod.addresses.length} IPs</small></div>
                   <span className="inventory-chip">Inventory</span>
+                  {pod.autonomousEnabled && <span className="inventory-chip caution" title="MONIQUE checks in on this pod on her own, unsupervised, including destructive changes">Autonomous</span>}
+                  <button className="secondary" disabled={busy} onClick={() => void toggleAutonomous(pod)}>
+                    {pod.autonomousEnabled ? "Disable autonomy" : "Enable autonomy"}
+                  </button>
                   <button className="text-danger" disabled={busy} onClick={() => void deletePod(pod)}>Remove</button>
                 </div>
               )) : <div className="empty"><div className="empty-icon">▣</div><h2>No Pods yet</h2><p>Add a test server to begin organizing your infrastructure.</p></div>}
