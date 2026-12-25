@@ -51,7 +51,7 @@ class AiCommandProposalTest {
                 assertFalse(input.contains("0 configured IPs"));
             })
             .andRespond(withSuccess(response,MediaType.APPLICATION_JSON));
-        var controller = new AiController(pods,builder,"test-key","gpt-6.3-astra","max",16000,commands,preferences());
+        var controller = new AiController(pods,builder,"test-key","gpt-6.3-astra","max","low",16000,commands,preferences());
         var answer = controller.chat(new AiController.ChatRequest("Inspect my VPS",List.of(pod)));
         assertFalse(answer.executed()); assertEquals(List.of(job),answer.jobs());
         verify(commands).propose(pod,"uname -a","Inspect OS",30);

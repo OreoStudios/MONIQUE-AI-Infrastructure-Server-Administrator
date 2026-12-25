@@ -4,13 +4,27 @@ import { microphoneEnabled, vadThresholds } from "./voicePolicy";
 
 type VoiceState = "idle" | "connecting" | "connected";
 
+// Raw PCM capture for auto-listening mode. A fixed ~85ms chunk size (at 48kHz) keeps
+// the VAD responsive; chunks are plain Float32 samples (no container framing), so a
+// subset of them can be safely sliced out to recover the few hundred ms *before* the
+// VAD actually crossed its threshold - without this preroll, the first word of every
+// utterance gets clipped, because by the time rising volume is detected the speaker
+// has already been talking for a beat.
+const PCM_BUFFER_SIZE = 4096;
+const PREROLL_CHUNKS = 4;
+const MIN_UTTERANCE_SAMPLES_SECONDS = 0.3;
+
 type VoiceResources = {
   stream: MediaStream;
+  // push-to-talk (manual) capture: a fresh recorder per press, webm/opus container.
   recorder?: MediaRecorder;
   chunks: Blob[];
+  // auto-listening capture: continuous raw PCM, sliced per utterance (see above).
   audioCtx?: AudioContext;
-  analyser?: AnalyserNode;
-  vadFrame?: number;
+  scriptNode?: ScriptProcessorNode;
+  silentGain?: GainNode;
+  pcmChunks: Float32Array[];
+  utteranceStart: number | null;
   playback: HTMLAudioElement;
   playbackUrl?: string;
   preferences: AssistantPreferences;
@@ -43,13 +57,44 @@ function friendlyError(error: unknown): string {
   return "Could not start voice chat.";
 }
 
-function rms(data: Uint8Array): number {
+function pcmRms(data: Float32Array): number {
   let sum = 0;
-  for (let i = 0; i < data.length; i++) {
-    const v = (data[i] - 128) / 128;
-    sum += v * v;
-  }
+  for (let i = 0; i < data.length; i++) sum += data[i] * data[i];
   return Math.sqrt(sum / data.length);
+}
+
+function flattenPcm(chunks: Float32Array[]): Float32Array {
+  const total = chunks.reduce((n, c) => n + c.length, 0);
+  const out = new Float32Array(total);
+  let offset = 0;
+  for (const c of chunks) { out.set(c, offset); offset += c.length; }
+  return out;
+}
+
+/** Minimal 16-bit PCM mono WAV encoder - raw samples have no codec/container concerns. */
+function encodeWav(samples: Float32Array, sampleRate: number): Blob {
+  const buffer = new ArrayBuffer(44 + samples.length * 2);
+  const view = new DataView(buffer);
+  const writeString = (offset: number, s: string) => { for (let i = 0; i < s.length; i++) view.setUint8(offset + i, s.charCodeAt(i)); };
+  writeString(0, "RIFF");
+  view.setUint32(4, 36 + samples.length * 2, true);
+  writeString(8, "WAVE");
+  writeString(12, "fmt ");
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  writeString(36, "data");
+  view.setUint32(40, samples.length * 2, true);
+  let offset = 44;
+  for (let i = 0; i < samples.length; i++, offset += 2) {
+    const s = Math.max(-1, Math.min(1, samples[i]));
+    view.setInt16(offset, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+  }
+  return new Blob([buffer], { type: "audio/wav" });
 }
 
 /**
@@ -85,8 +130,9 @@ export default function VoicePanel({ onSessionExpired, onSpeakingChange, onUtter
     resourcesRef.current = null;
     if (current) {
       current.generation++;
-      if (current.vadFrame !== undefined) cancelAnimationFrame(current.vadFrame);
       if (current.recorder && current.recorder.state !== "inactive") current.recorder.stop();
+      if (current.scriptNode) current.scriptNode.disconnect();
+      if (current.silentGain) current.silentGain.disconnect();
       current.stream.getTracks().forEach(track => track.stop());
       current.playback.pause();
       if (current.playbackUrl) URL.revokeObjectURL(current.playbackUrl);
@@ -148,7 +194,6 @@ export default function VoicePanel({ onSessionExpired, onSpeakingChange, onUtter
   }, [onSessionExpired, onSpeakingChange, resetMic, stop]);
 
   const handleUtterance = useCallback(async (resources: VoiceResources, blob: Blob) => {
-    if (blob.size < 2000) return; // too short to be real speech
     resources.busy = true;
     setBusy(true);
     try {
@@ -169,6 +214,8 @@ export default function VoicePanel({ onSessionExpired, onSpeakingChange, onUtter
     }
   }, [onSessionExpired, onUtterance, speak, stop]);
 
+  // --- push-to-talk capture (unchanged: a fresh recorder per press has no onset-loss
+  // concern, since the user presses the button right as they start talking) ---
   const beginRecording = useCallback((resources: VoiceResources) => {
     if (resources.recording || resources.busy) return;
     resources.chunks = [];
@@ -177,7 +224,7 @@ export default function VoicePanel({ onSessionExpired, onSpeakingChange, onUtter
     recorder.onstop = () => {
       const blob = new Blob(resources.chunks, { type: recorder.mimeType || "audio/webm" });
       resources.chunks = [];
-      void handleUtterance(resources, blob);
+      if (blob.size >= 2000) void handleUtterance(resources, blob);
     };
     resources.recorder = recorder;
     resources.recording = true;
@@ -192,37 +239,55 @@ export default function VoicePanel({ onSessionExpired, onSpeakingChange, onUtter
     if (resources.recorder && resources.recorder.state !== "inactive") resources.recorder.stop();
   }, [resetMic]);
 
-  const runVad = useCallback((resources: VoiceResources) => {
-    if (resourcesRef.current !== resources || !resources.analyser) return;
-    const data = new Uint8Array(resources.analyser.fftSize);
+  // --- auto-listening capture: continuous raw PCM + rolling preroll buffer ---
+  const finalizeUtterance = useCallback((resources: VoiceResources) => {
+    const start = resources.utteranceStart ?? 0;
+    const slice = resources.pcmChunks.slice(start);
+    resources.pcmChunks = resources.pcmChunks.slice(-PREROLL_CHUNKS);
+    resources.utteranceStart = null;
+    resources.recording = false;
+    resetMic(resources);
+    const samples = flattenPcm(slice);
+    const sampleRate = resources.audioCtx?.sampleRate ?? 48000;
+    if (samples.length < sampleRate * MIN_UTTERANCE_SAMPLES_SECONDS) return; // too short to be real speech
+    void handleUtterance(resources, encodeWav(samples, sampleRate));
+  }, [handleUtterance, resetMic]);
+
+  const handlePcmChunk = useCallback((resources: VoiceResources, chunk: Float32Array) => {
+    if (resourcesRef.current !== resources) return;
+    resources.pcmChunks.push(chunk);
     const thresholds = vadThresholds(resources.preferences.noiseMode);
-    const tick = () => {
-      if (resourcesRef.current !== resources || !resources.analyser) return;
-      resources.analyser.getByteTimeDomainData(data);
-      const level = rms(data);
-      const now = Date.now();
-      if (level >= thresholds.speechRms) {
-        resources.silenceSince = 0;
-        if (!resources.muted && !resources.recording && !resources.busy) {
-          if (resources.speaking && resources.preferences.allowInterruptions) {
-            resources.generation++;
-            resources.playback.pause();
-            resources.speaking = false;
-            onSpeakingChange(false);
-          }
-          if (!resources.speaking) beginRecording(resources);
+    const level = pcmRms(chunk);
+    const now = Date.now();
+    if (level >= thresholds.speechRms) {
+      resources.silenceSince = 0;
+      if (!resources.muted && resources.utteranceStart === null && !resources.busy) {
+        if (resources.speaking && resources.preferences.allowInterruptions) {
+          resources.generation++;
+          resources.playback.pause();
+          resources.speaking = false;
+          onSpeakingChange(false);
         }
-      } else if (resources.recording) {
-        if (resources.silenceSince === 0) resources.silenceSince = now;
-        else if (now - resources.silenceSince >= thresholds.silenceMs) {
-          resources.silenceSince = 0;
-          endRecording(resources);
+        if (!resources.speaking) {
+          // Include a few preceding chunks so the onset of speech isn't clipped.
+          resources.utteranceStart = Math.max(0, resources.pcmChunks.length - 1 - PREROLL_CHUNKS);
+          resources.recording = true;
+          resetMic(resources);
         }
       }
-      resources.vadFrame = requestAnimationFrame(tick);
-    };
-    resources.vadFrame = requestAnimationFrame(tick);
-  }, [beginRecording, endRecording, onSpeakingChange]);
+    } else if (resources.recording) {
+      if (resources.silenceSince === 0) resources.silenceSince = now;
+      else if (now - resources.silenceSince >= thresholds.silenceMs) {
+        resources.silenceSince = 0;
+        finalizeUtterance(resources);
+        return;
+      }
+    }
+    // Bound memory while idle; an in-progress utterance's indices must stay valid.
+    if (resources.utteranceStart === null && resources.pcmChunks.length > PREROLL_CHUNKS + 1) {
+      resources.pcmChunks.splice(0, resources.pcmChunks.length - PREROLL_CHUNKS);
+    }
+  }, [finalizeUtterance, onSpeakingChange, resetMic]);
 
   const start = useCallback(async () => {
     if (resourcesRef.current) return;
@@ -240,7 +305,7 @@ export default function VoicePanel({ onSessionExpired, onSpeakingChange, onUtter
       const playback = document.createElement("audio");
       playback.setAttribute("playsinline", "");
       const resources: VoiceResources = {
-        stream: mic, chunks: [], playback, preferences,
+        stream: mic, chunks: [], pcmChunks: [], utteranceStart: null, playback, preferences,
         manual: preferences.noiseMode === "push_to_talk",
         muted: false, recording: false, speaking: false, busy: false, silenceSince: 0, generation: 0,
       };
@@ -251,12 +316,20 @@ export default function VoicePanel({ onSessionExpired, onSpeakingChange, onUtter
       if (!resources.manual) {
         const audioCtx = new AudioContext();
         const source = audioCtx.createMediaStreamSource(mic);
-        const analyser = audioCtx.createAnalyser();
-        analyser.fftSize = 1024;
-        source.connect(analyser);
+        // ScriptProcessorNode is deprecated but universally supported; it's the
+        // simplest way to get continuous raw PCM without a separate worklet module.
+        const scriptNode = audioCtx.createScriptProcessor(PCM_BUFFER_SIZE, 1, 1);
+        const silentGain = audioCtx.createGain();
+        silentGain.gain.value = 0; // never play the mic back out the speakers
+        scriptNode.onaudioprocess = (event) => {
+          handlePcmChunk(resources, new Float32Array(event.inputBuffer.getChannelData(0)));
+        };
+        source.connect(scriptNode);
+        scriptNode.connect(silentGain);
+        silentGain.connect(audioCtx.destination);
         resources.audioCtx = audioCtx;
-        resources.analyser = analyser;
-        runVad(resources);
+        resources.scriptNode = scriptNode;
+        resources.silentGain = silentGain;
       }
       setState("connected");
     } catch (err) {
@@ -264,14 +337,14 @@ export default function VoicePanel({ onSessionExpired, onSpeakingChange, onUtter
       if (err instanceof AuthenticationRequiredError) { onSessionExpired(); setState("idle"); }
       else { setError(friendlyError(err)); setState("idle"); }
     }
-  }, [onSessionExpired, resetMic, runVad]);
+  }, [handlePcmChunk, onSessionExpired, resetMic]);
 
   function toggleMic() {
     const current = resourcesRef.current;
     if (!current) return;
     const next = !microphoneMuted;
     current.muted = next;
-    if (next && current.recording) endRecording(current);
+    if (next && current.recording) { if (current.manual) endRecording(current); else finalizeUtterance(current); }
     resetMic(current);
     setMicrophoneMuted(next);
   }

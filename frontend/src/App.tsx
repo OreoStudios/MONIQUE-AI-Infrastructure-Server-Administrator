@@ -296,7 +296,7 @@ export default function App() {
   }
   // Returns the natural-language assistant replies worth speaking aloud, in order -
   // not the mechanical "▸ `command`\n[status...]" result dumps also appended here.
-  async function driveAutonomous(first: ChatResponse, convo: Message[]): Promise<string[]> {
+  async function driveAutonomous(first: ChatResponse, convo: Message[], fast: boolean): Promise<string[]> {
     const spoken: string[] = [];
     let response = first;
     for (let step = 0; step < 8; step++) {
@@ -327,7 +327,7 @@ export default function App() {
       convo.push({ role: "user", content: followup });
       response = await api<ChatResponse>("/ai/chat", {
         method: "POST",
-        body: JSON.stringify({ message: followup, podIds: [job.podId],
+        body: JSON.stringify({ message: followup, podIds: [job.podId], fast,
           history: convo.slice(-8).map(m => ({ role: m.role, content: m.content.slice(0, 2500) })) }),
       });
       const ans: Message = { role: "assistant", content: response.answer };
@@ -340,7 +340,7 @@ export default function App() {
   // Shared by text chat and voice: posts the message, appends the assistant reply,
   // optionally drives autonomous execution, and returns the natural-language
   // assistant text(s) worth speaking (empty for plain text chat, which ignores it).
-  async function submitMessage(text: string, autonomousRun: boolean): Promise<string[]> {
+  async function submitMessage(text: string, autonomousRun: boolean, fast: boolean = false): Promise<string[]> {
     const convo: Message[] = [...messages, { role: "user", content: text }];
     setMessages((previous) => [...previous, { role: "user", content: text }]);
     setBusy(true);
@@ -352,6 +352,7 @@ export default function App() {
         body: JSON.stringify({
           message: text,
           podIds: selectedPod ? [selectedPod] : [],
+          fast,
           history: messages.slice(-8).map(m => ({ role: m.role, content: m.content.slice(0, 2500) })),
         }),
       });
@@ -360,7 +361,7 @@ export default function App() {
       convo.push(answer);
       const spoken = [response.answer];
       if (autonomousRun && selectedPod && Boolean(status?.executionEnabled)) {
-        spoken.push(...await driveAutonomous(response, convo));
+        spoken.push(...await driveAutonomous(response, convo, fast));
       }
       return spoken;
     } catch (err) {
@@ -532,7 +533,7 @@ export default function App() {
               podId={selectedPod} executionEnabled={Boolean(status?.executionEnabled)} trustOnFirstUse={status?.trustOnFirstUse}
               onSessionExpired={sessionExpired}
               onSpeakingChange={setVoiceSpeaking}
-              onUtterance={(text) => submitMessage(text, true)}
+              onUtterance={(text) => submitMessage(text, true, true)}
             />
             <div className="messages" aria-live="polite">
               {messages.map((message, i) => (
