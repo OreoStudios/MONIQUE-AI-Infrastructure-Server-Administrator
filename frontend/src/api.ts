@@ -90,7 +90,7 @@ async function checkBrowserSession(): Promise<"active" | "expired" | "unknown"> 
   }
 }
 
-async function request<T>(route: string, options: RequestInit = {}, responseType: "json" | "blob" = "json"): Promise<T> {
+async function request<T>(route: string, options: RequestInit = {}): Promise<T> {
   if (!route.startsWith("/") || route.includes("?") || route.includes("#")) {
     throw new Error("Invalid MONIQUE API route");
   }
@@ -111,9 +111,8 @@ async function request<T>(route: string, options: RequestInit = {}, responseType
 
   const send = () => {
     const headers = new Headers(options.headers);
-    headers.set("Accept", responseType === "blob" ? "audio/mpeg, application/json" : "application/json");
-    // FormData sets its own multipart boundary in Content-Type; never override it.
-    if (options.body && !(options.body instanceof FormData)) headers.set("Content-Type", "application/json");
+    headers.set("Accept", "application/json");
+    if (options.body) headers.set("Content-Type", "application/json");
     if (unsafe && !isLogin) headers.set("X-MONIQUE-CSRF", csrfToken);
     return fetch("/api" + route, {
       ...options,
@@ -169,7 +168,6 @@ async function request<T>(route: string, options: RequestInit = {}, responseType
     }
     throw new ApiRequestError(response.status, providerMessage);
   }
-  if (responseType === "blob") return (await response.blob()) as T;
   if (response.status === 204) return undefined as T;
   return (await response.json()) as T;
 }
@@ -211,14 +209,4 @@ export function clearAdminSession(): void {
 
 export async function api<T>(route: string, options: RequestInit = {}): Promise<T> {
   return request<T>(route, options);
-}
-
-export async function transcribeAudio(blob: Blob): Promise<{ text: string }> {
-  const form = new FormData();
-  form.append("audio", blob, "utterance.webm");
-  return request<{ text: string }>("/voice/transcribe", { method: "POST", body: form });
-}
-
-export async function speakText(text: string): Promise<Blob> {
-  return request<Blob>("/voice/speak", { method: "POST", body: JSON.stringify({ text }) }, "blob");
 }
